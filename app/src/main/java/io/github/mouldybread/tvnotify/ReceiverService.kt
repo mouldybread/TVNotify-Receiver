@@ -52,9 +52,6 @@ class ReceiverService : Service() {
         removeOverlay()
         super.onDestroy()
     }
-    private fun event(id: Long, stage: String, start: Long, detail: String = "") {
-        Log.i(TAG, "id=$id stage=$stage elapsedMs=${SystemClock.elapsedRealtime() - start} $detail")
-    }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun removeOverlay() {
         dismiss?.let { main.removeCallbacks(it) }
@@ -62,47 +59,61 @@ class ReceiverService : Service() {
         overlay?.let { try { windows.removeViewImmediate(it) } catch (e: Exception) { Log.w(TAG, "Overlay cleanup failed", e) } }
         overlay = null
     }
-    private fun decode(bytes: ByteArray?, label: String, id: Long, start: Long): Bitmap? {
+    private fun decode(bytes: ByteArray?): Bitmap? {
         if (bytes == null) return null
-        val began = SystemClock.elapsedRealtime()
-        event(id, "${label}_decode_started", start, "bytes=${bytes.size}")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Unsupported image")
         var sample = 1
         while (bounds.outWidth / sample > 1280 || bounds.outHeight / sample > 1280) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw IllegalArgumentException("Image decode failed")
-        event(id, "${label}_decode_completed", start,
-            "durationMs=${SystemClock.elapsedRealtime() - began} source=${bounds.outWidth}x${bounds.outHeight} sample=$sample decoded=${bitmap.width}x${bitmap.height}")
-        return bitmap
     }
-    private fun show(fields: Map<String, String>, icon: Bitmap?, image: Bitmap?, id: Long, start: Long) {
+    private fun show(fields: Map<String, String>, icon: Bitmap?, image: Bitmap?, id: Long) {
         if (!Settings.canDrawOverlays(this)) { Log.e(TAG, "id=$id permission revoked"); return }
         removeOverlay()
         currentId = id
         val font = when(fields["fontsize"]?.toIntOrNull()) { 1 -> 16f; 2 -> 24f; 3 -> 30f; else -> 20f }
         val interactive = fields["interrupt"] == "1"
+        val padding = 10 // Physical pixels, equal on all four edges.
+        val screen = resources.displayMetrics.widthPixels
+        val maxContentWidth = minOf(dp(388), screen - dp(32) - padding * 2).coerceAtLeast(1)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(padding, padding, padding, padding)
             val base = try { Color.parseColor(fields["bkgcolor"] ?: "#F44336") } catch (_: Exception) { Color.DKGRAY }
             val transparency = (fields["transparency"]?.toIntOrNull() ?: 1).coerceIn(1, 5)
             background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor((base and 0x00ffffff) or (((255 * (5 - transparency) / 4)) shl 24)) }
         }
         fun picture(bitmap: Bitmap, width: Int, height: Int) = ImageView(this).apply {
-            setImageBitmap(bitmap); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(width), dp(height))
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(width, height)
         }
-        if (image != null) root.addView(picture(image, 320, 180))
+        var contentWidth = maxContentWidth
+        if (image != null) {
+            val scale = minOf(minOf(dp(320), maxContentWidth).toFloat() / image.width, dp(180).toFloat() / image.height)
+            val width = (image.width * scale).toInt().coerceAtLeast(1)
+            val height = (image.height * scale).toInt().coerceAtLeast(1)
+            contentWidth = width
+            root.addView(picture(image, width, height))
+        }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        if (icon != null) row.addView(picture(icon, 40, 40))
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
-        val message = TextView(this).apply { text = fields["msg"] ?: ""; textSize = font; setTextColor(Color.WHITE); maxLines = 4 }
-        texts.addView(TextView(this).apply { text = fields["title"] ?: "Notification"; textSize = font; setTextColor(Color.WHITE); setTypeface(null, 1) })
+        val iconWidth = if (icon != null) minOf(dp(40), contentWidth / 3) else 0
+        val gap = if (icon != null) minOf(dp(8), contentWidth / 10) else 0
+        if (icon != null) row.addView(picture(icon, iconWidth, iconWidth))
+        val textWidth = (contentWidth - iconWidth - gap).coerceAtLeast(1)
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(gap, 0, 0, 0) }
+        val message = TextView(this).apply {
+            text = fields["msg"] ?: ""; textSize = font; setTextColor(Color.WHITE); maxLines = 4; maxWidth = textWidth
+        }
+        texts.addView(TextView(this).apply {
+            text = fields["title"] ?: "Notification"; textSize = font; setTextColor(Color.WHITE); setTypeface(null, 1); maxWidth = textWidth
+        })
         texts.addView(message)
-        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(row)
+        row.addView(texts, LinearLayout.LayoutParams(-2, -2))
+        root.addView(row, LinearLayout.LayoutParams(-2, -2))
         if (interactive) {
             root.isFocusableInTouchMode = true
             root.setOnKeyListener { _, key, e ->
@@ -122,37 +133,20 @@ class ReceiverService : Service() {
         }
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        val screen = resources.displayMetrics.widthPixels
-        val params = WindowManager.LayoutParams(minOf(dp(420), screen - dp(32)), -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
+        val params = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
             gravity = position; x = if (position == Gravity.CENTER) 0 else dp(16); y = if (position == Gravity.CENTER) 0 else dp(16)
         }
         try {
-            event(id, "overlay_add_started", start)
             windows.addView(root, params); overlay = root
             if (interactive) root.requestFocus()
-            event(id, "overlay_attached", start)
-            root.post { event(id, "view_post_attach", start) }
-            // A draw callback is not proof that the frame has reached the display.
-            val observer = root.viewTreeObserver
-            val drawListener = object : ViewTreeObserver.OnDrawListener {
-                private var recorded = false
-                override fun onDraw() {
-                    if (recorded) return
-                    recorded = true
-                    event(id, "first_draw_callback", start)
-                    root.post { if (observer.isAlive) observer.removeOnDrawListener(this) }
-                }
-            }
-            observer.addOnDrawListener(drawListener)
             val duration = (fields["duration"]?.toLongOrNull() ?: 5L).coerceIn(1L, 86400L)
-            dismiss = Runnable { if (currentId == id) { removeOverlay(); event(id, "dismissed", start) } }
+            dismiss = Runnable { if (currentId == id) removeOverlay() }
             main.postDelayed(dismiss!!, duration * 1000)
         } catch (e: Exception) { Log.e(TAG, "id=$id overlay failed after request acceptance", e); removeOverlay() }
     }
 
     private inner class Api : NanoHTTPD("0.0.0.0", 7676) {
         override fun serve(session: IHTTPSession): Response {
-            val start = SystemClock.elapsedRealtime()
             val id = ids.incrementAndGet()
             if (session.uri != "/") return reply(Response.Status.NOT_FOUND, "Not found")
             if (session.method == Method.GET) return reply(Response.Status.OK, "TVNotify Receiver")
@@ -164,47 +158,26 @@ class ReceiverService : Service() {
             if (!slots.tryAcquire()) return reply(Response.Status.SERVICE_UNAVAILABLE, "Receiver busy")
             val files = mutableMapOf<String, String>()
             try {
-                event(id, "request_received", start, "bodyBytes=$length wallTimeMs=${System.currentTimeMillis()}")
-                val parseStart = SystemClock.elapsedRealtime()
                 session.parseBody(files)
-                event(id, "body_parsed", start, "durationMs=${SystemClock.elapsedRealtime() - parseStart}")
                 fun bytes(key: String): ByteArray? = MultipartLookup.bytes(files, session.parameters, key)
                 fun text(key: String): String? = bytes(key)?.toString(Charsets.UTF_8) ?: session.parameters[key]?.firstOrNull()
-                val fieldsStart = SystemClock.elapsedRealtime()
                 val fields = listOf("msg", "title", "duration", "fontsize", "position", "bkgcolor", "transparency", "interrupt").mapNotNull { key -> text(key)?.let { key to it } }.toMap()
                 require(fields.containsKey("msg")) { "Missing msg" }
-                event(id, "fields_resolved", start, "durationMs=${SystemClock.elapsedRealtime() - fieldsStart}")
-                val iconStart = SystemClock.elapsedRealtime()
                 val icon = bytes("filename")
-                event(id, "icon_read", start, "durationMs=${SystemClock.elapsedRealtime() - iconStart} bytes=${icon?.size ?: 0}")
-                val imageStart = SystemClock.elapsedRealtime()
                 val image = bytes("filename2")
-                event(id, "image_read", start, "durationMs=${SystemClock.elapsedRealtime() - imageStart} bytes=${image?.size ?: 0}")
-                val queuedAt = SystemClock.elapsedRealtime()
-                event(id, "worker_queued", start)
                 worker.execute {
                     try {
-                        event(id, "decode_started", start, "queueMs=${SystemClock.elapsedRealtime() - queuedAt}")
-                        val decodedIcon = decode(icon, "icon", id, start)
-                        val decodedImage = decode(image, "image", id, start)
-                        event(id, "decode_completed", start)
-                        val uiQueuedAt = SystemClock.elapsedRealtime()
-                        event(id, "ui_queued", start)
-                        main.post {
-                            event(id, "ui_started", start, "queueMs=${SystemClock.elapsedRealtime() - uiQueuedAt}")
-                            show(fields, decodedIcon, decodedImage, id, start)
-                        }
+                        val decodedIcon = decode(icon)
+                        val decodedImage = decode(image)
+                        main.post { show(fields, decodedIcon, decodedImage, id) }
                     } catch (e: Exception) { Log.e(TAG, "id=$id image processing failed after acceptance", e) }
                     finally { slots.release() }
                 }
-                event(id, "response_ready", start)
                 return reply(Response.Status.OK, "Accepted").apply {
                     addHeader("X-TVNotify-Request-ID", id.toString())
-                    addHeader("X-TVNotify-Receiver-Ms", (SystemClock.elapsedRealtime() - start).toString())
                 }
             } catch (e: Exception) {
                 slots.release()
-                event(id, "request_rejected", start)
                 Log.e(TAG, "id=$id request rejected", e)
                 return reply(Response.Status.BAD_REQUEST, "Invalid notification")
             }
