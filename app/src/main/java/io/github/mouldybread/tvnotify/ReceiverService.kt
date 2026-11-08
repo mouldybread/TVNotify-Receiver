@@ -75,11 +75,20 @@ class ReceiverService : Service() {
         currentId = id
         val font = when(fields["fontsize"]?.toIntOrNull()) { 1 -> 16f; 2 -> 24f; 3 -> 30f; else -> 20f }
         val interactive = fields["interrupt"] == "1"
+        val position = when(fields["position"]?.toIntOrNull() ?: 0) {
+            1 -> Gravity.BOTTOM or Gravity.LEFT
+            2 -> Gravity.TOP or Gravity.RIGHT
+            3 -> Gravity.TOP or Gravity.LEFT
+            4 -> Gravity.CENTER
+            else -> Gravity.BOTTOM or Gravity.RIGHT
+        }
+        val horizontal = position and Gravity.HORIZONTAL_GRAVITY_MASK
         val padding = 10 // Physical pixels, equal on all four edges.
         val screen = resources.displayMetrics.widthPixels
         val maxContentWidth = minOf(dp(388), screen - dp(32) - padding * 2).coerceAtLeast(1)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = horizontal
             setPadding(padding, padding, padding, padding)
             val base = try { Color.parseColor(fields["bkgcolor"] ?: "#F44336") } catch (_: Exception) { Color.DKGRAY }
             val transparency = (fields["transparency"]?.toIntOrNull() ?: 1).coerceIn(1, 5)
@@ -104,12 +113,20 @@ class ReceiverService : Service() {
         val gap = if (icon != null) minOf(dp(8), contentWidth / 10) else 0
         if (icon != null) row.addView(picture(icon, iconWidth, iconWidth))
         val textWidth = (contentWidth - iconWidth - gap).coerceAtLeast(1)
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(gap, 0, 0, 0) }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = horizontal
+            setPadding(gap, 0, 0, 0)
+        }
         val message = TextView(this).apply {
             text = fields["msg"] ?: ""; textSize = font; setTextColor(Color.WHITE); maxLines = 4; maxWidth = textWidth
+            gravity = horizontal
+            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
         }
         texts.addView(TextView(this).apply {
             text = fields["title"] ?: "Notification"; textSize = font; setTextColor(Color.WHITE); setTypeface(null, 1); maxWidth = textWidth
+            gravity = horizontal
+            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
         })
         texts.addView(message)
         row.addView(texts, LinearLayout.LayoutParams(-2, -2))
@@ -123,13 +140,6 @@ class ReceiverService : Service() {
                     else -> false
                 }
             }
-        }
-        val position = when(fields["position"]?.toIntOrNull() ?: 0) {
-            1 -> Gravity.BOTTOM or Gravity.LEFT
-            2 -> Gravity.TOP or Gravity.RIGHT
-            3 -> Gravity.TOP or Gravity.LEFT
-            4 -> Gravity.CENTER
-            else -> Gravity.BOTTOM or Gravity.RIGHT
         }
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
