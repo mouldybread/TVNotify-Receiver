@@ -108,29 +108,47 @@ class ReceiverService : Service() {
             contentWidth = width
             root.addView(picture(image, width, height))
         }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, 0)
+        }
         val iconWidth = if (icon != null) minOf(dp(40), contentWidth / 3) else 0
         val gap = if (icon != null) minOf(dp(8), contentWidth / 10) else 0
-        if (icon != null) row.addView(picture(icon, iconWidth, iconWidth))
         val textWidth = (contentWidth - iconWidth - gap).coerceAtLeast(1)
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = horizontal
-            setPadding(gap, 0, 0, 0)
+            setPadding(0, 0, 0, 0)
         }
-        val message = TextView(this).apply {
-            text = fields["msg"] ?: ""; textSize = font; setTextColor(Color.WHITE); maxLines = 4; maxWidth = textWidth
+        fun label(value: String, bold: Boolean = false) = TextView(this).apply {
+            text = value
+            textSize = font
+            setTextColor(Color.WHITE)
+            if (bold) setTypeface(null, 1)
+            maxWidth = textWidth
+            setPadding(0, 0, 0, 0)
             gravity = horizontal
             textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+            layoutParams = LinearLayout.LayoutParams(if (image != null) -1 else -2, -2)
         }
-        texts.addView(TextView(this).apply {
-            text = fields["title"] ?: "Notification"; textSize = font; setTextColor(Color.WHITE); setTypeface(null, 1); maxWidth = textWidth
-            gravity = horizontal
-            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
-        })
+        val message = label(fields["msg"] ?: "").apply { maxLines = 4 }
+        texts.addView(label(fields["title"] ?: "Notification", true))
         texts.addView(message)
-        row.addView(texts, LinearLayout.LayoutParams(-2, -2))
-        root.addView(row, LinearLayout.LayoutParams(-2, -2))
+        val textParams = LinearLayout.LayoutParams(if (image != null) textWidth else -2, -2)
+        // Put the icon on the opposite side so it cannot indent the aligned text edge.
+        val iconAfterText = horizontal == Gravity.LEFT
+        val iconView = icon?.let { picture(it, iconWidth, iconWidth).apply {
+            layoutParams = LinearLayout.LayoutParams(iconWidth, iconWidth).apply {
+                if (iconAfterText) leftMargin = gap else rightMargin = gap
+            }
+        } }
+        if (!iconAfterText && iconView != null) row.addView(iconView)
+        row.addView(texts, textParams)
+        if (iconAfterText && iconView != null) row.addView(iconView)
+        // Photo alerts share exact image/text bounds; text-only alerts still wrap content.
+        root.addView(row, LinearLayout.LayoutParams(if (image != null) contentWidth else -2, -2))
         if (interactive) {
             root.isFocusableInTouchMode = true
             root.setOnKeyListener { _, key, e ->
