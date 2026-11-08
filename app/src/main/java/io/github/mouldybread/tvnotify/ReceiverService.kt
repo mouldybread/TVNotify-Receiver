@@ -148,7 +148,8 @@ class ReceiverService : Service() {
                 event(id, "request_received", start)
                 session.parseBody(files)
                 event(id, "body_parsed", start)
-                fun bytes(key: String): ByteArray? = files[key]?.takeIf { it.isNotEmpty() }?.let { File(it).readBytes() }
+                Log.i(TAG, "id=$id fileKeys=${files.keys.sorted()} parameterKeys=${session.parameters.keys.sorted()}")
+                fun bytes(key: String): ByteArray? = MultipartLookup.bytes(files, session.parameters, key)
                 fun text(key: String): String? = bytes(key)?.toString(Charsets.UTF_8) ?: session.parameters[key]?.firstOrNull()
                 val fields = listOf("msg", "title", "duration", "fontsize", "position", "bkgcolor", "transparency", "interrupt").mapNotNull { key -> text(key)?.let { key to it } }.toMap()
                 require(fields.containsKey("msg")) { "Missing msg" }
@@ -170,7 +171,7 @@ class ReceiverService : Service() {
                 slots.release()
                 Log.e(TAG, "id=$id request rejected", e)
                 return reply(Response.Status.BAD_REQUEST, "Invalid notification")
-            } finally { files.values.forEach { path -> if (path.isNotEmpty()) File(path).delete() } }
+            }
         }
         private fun reply(status: Response.Status, text: String) = newFixedLengthResponse(status, "text/plain", text)
     }
