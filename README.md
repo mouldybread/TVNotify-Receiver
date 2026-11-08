@@ -6,14 +6,40 @@ A standalone Android TV / Fire TV notification receiver compatible with Home Ass
 
 Build a reliable, responsive, drop-in replacement for the existing Notifications for Android TV / Fire TV receiver.
 
-Home Assistant must continue using its existing core integration, notify entities, and actions without:
+## Faster photo alerts
 
-- HACS.
-- A custom Home Assistant integration.
-- Middleware or relay services.
-- Modifications to Home Assistant Core or its Python notification client.
+In my testing, the original Android app could take up to 6 seconds to display a photo alert. This receiver, combined with an optimized image endpoint, can bring that below one second.
 
-The project replaces only the Android receiver.
+If you use go2rtc, preload a dedicated MJPEG stream to avoid starting JPEG conversion for every snapshot:
+
+```yaml
+streams:
+  CAMERA_SUB:
+    - "rtsp://USERNAME:PASSWORD@CAMERA_IP:554/YOUR_SUBSTREAM_PATH"
+  CAMERA_JPEG:
+    - "ffmpeg:CAMERA_SUB#video=mjpeg#raw=-vf fps=3"
+
+preload:
+  CAMERA_SUB: "video"
+  CAMERA_JPEG: "video=mjpeg"
+```
+
+Restart go2rtc, then use this snapshot URL:
+
+```text
+http://GO2RTC_IP:1984/api/frame.jpeg?src=CAMERA_JPEG
+```
+
+My snapshot retrieval dropped from around 3.2 seconds to 50–145 ms before applying the 3 fps limit. Results vary; 3 fps reduces JPEG-encoding work but may increase snapshot latency.
+
+For Home Assistant, download the image, wait for `downloader_download_completed`, then send the saved file:
+
+```yaml
+image:
+  path: "/media/snapshots/camera.jpg"
+```
+
+Continuous MJPEG conversion uses CPU even between alerts. 
 
 ## Architecture
 
