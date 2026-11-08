@@ -13,7 +13,6 @@ import android.util.Log
 import android.view.*
 import android.widget.*
 import fi.iki.elonen.NanoHTTPD
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
@@ -53,7 +52,9 @@ class ReceiverService : Service() {
         removeOverlay()
         super.onDestroy()
     }
-    private fun event(id: Long, stage: String, start: Long) = Log.i(TAG, "id=$id stage=$stage elapsedMs=${SystemClock.elapsedRealtime() - start}")
+    private fun event(id: Long, stage: String, start: Long, detail: String = "") {
+        Log.i(TAG, "id=$id stage=$stage elapsedMs=${SystemClock.elapsedRealtime() - start} $detail")
+    }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun removeOverlay() {
         dismiss?.let { main.removeCallbacks(it) }
@@ -61,15 +62,20 @@ class ReceiverService : Service() {
         overlay?.let { try { windows.removeViewImmediate(it) } catch (e: Exception) { Log.w(TAG, "Overlay cleanup failed", e) } }
         overlay = null
     }
-    private fun decode(bytes: ByteArray?): Bitmap? {
+    private fun decode(bytes: ByteArray?, label: String, id: Long, start: Long): Bitmap? {
         if (bytes == null) return null
+        val began = SystemClock.elapsedRealtime()
+        event(id, "${label}_decode_started", start, "bytes=${bytes.size}")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Unsupported image")
         var sample = 1
         while (bounds.outWidth / sample > 1280 || bounds.outHeight / sample > 1280) sample *= 2
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw IllegalArgumentException("Image decode failed")
+        event(id, "${label}_decode_completed", start,
+            "durationMs=${SystemClock.elapsedRealtime() - began} source=${bounds.outWidth}x${bounds.outHeight} sample=$sample decoded=${bitmap.width}x${bitmap.height}")
+        return bitmap
     }
     private fun show(fields: Map<String, String>, icon: Bitmap?, image: Bitmap?, id: Long, start: Long) {
         if (!Settings.canDrawOverlays(this)) { Log.e(TAG, "id=$id permission revoked"); return }
@@ -121,10 +127,23 @@ class ReceiverService : Service() {
             gravity = position; x = if (position == Gravity.CENTER) 0 else dp(16); y = if (position == Gravity.CENTER) 0 else dp(16)
         }
         try {
+            event(id, "overlay_add_started", start)
             windows.addView(root, params); overlay = root
             if (interactive) root.requestFocus()
             event(id, "overlay_attached", start)
             root.post { event(id, "view_post_attach", start) }
+            // A draw callback is not proof that the frame has reached the display.
+            val observer = root.viewTreeObserver
+            val drawListener = object : ViewTreeObserver.OnDrawListener {
+                private var recorded = false
+                override fun onDraw() {
+                    if (recorded) return
+                    recorded = true
+                    event(id, "first_draw_callback", start)
+                    root.post { if (observer.isAlive) observer.removeOnDrawListener(this) }
+                }
+            }
+            observer.addOnDrawListener(drawListener)
             val duration = (fields["duration"]?.toLongOrNull() ?: 5L).coerceIn(1L, 86400L)
             dismiss = Runnable { if (currentId == id) { removeOverlay(); event(id, "dismissed", start) } }
             main.postDelayed(dismiss!!, duration * 1000)
@@ -145,30 +164,47 @@ class ReceiverService : Service() {
             if (!slots.tryAcquire()) return reply(Response.Status.SERVICE_UNAVAILABLE, "Receiver busy")
             val files = mutableMapOf<String, String>()
             try {
-                event(id, "request_received", start)
+                event(id, "request_received", start, "bodyBytes=$length wallTimeMs=${System.currentTimeMillis()}")
+                val parseStart = SystemClock.elapsedRealtime()
                 session.parseBody(files)
-                event(id, "body_parsed", start)
-                Log.i(TAG, "id=$id fileKeys=${files.keys.sorted()} parameterKeys=${session.parameters.keys.sorted()}")
+                event(id, "body_parsed", start, "durationMs=${SystemClock.elapsedRealtime() - parseStart}")
                 fun bytes(key: String): ByteArray? = MultipartLookup.bytes(files, session.parameters, key)
                 fun text(key: String): String? = bytes(key)?.toString(Charsets.UTF_8) ?: session.parameters[key]?.firstOrNull()
+                val fieldsStart = SystemClock.elapsedRealtime()
                 val fields = listOf("msg", "title", "duration", "fontsize", "position", "bkgcolor", "transparency", "interrupt").mapNotNull { key -> text(key)?.let { key to it } }.toMap()
                 require(fields.containsKey("msg")) { "Missing msg" }
+                event(id, "fields_resolved", start, "durationMs=${SystemClock.elapsedRealtime() - fieldsStart}")
+                val iconStart = SystemClock.elapsedRealtime()
                 val icon = bytes("filename")
+                event(id, "icon_read", start, "durationMs=${SystemClock.elapsedRealtime() - iconStart} bytes=${icon?.size ?: 0}")
+                val imageStart = SystemClock.elapsedRealtime()
                 val image = bytes("filename2")
+                event(id, "image_read", start, "durationMs=${SystemClock.elapsedRealtime() - imageStart} bytes=${image?.size ?: 0}")
+                val queuedAt = SystemClock.elapsedRealtime()
+                event(id, "worker_queued", start)
                 worker.execute {
                     try {
-                        event(id, "decode_started", start)
-                        val decodedIcon = decode(icon)
-                        val decodedImage = decode(image)
+                        event(id, "decode_started", start, "queueMs=${SystemClock.elapsedRealtime() - queuedAt}")
+                        val decodedIcon = decode(icon, "icon", id, start)
+                        val decodedImage = decode(image, "image", id, start)
                         event(id, "decode_completed", start)
-                        main.post { show(fields, decodedIcon, decodedImage, id, start) }
+                        val uiQueuedAt = SystemClock.elapsedRealtime()
+                        event(id, "ui_queued", start)
+                        main.post {
+                            event(id, "ui_started", start, "queueMs=${SystemClock.elapsedRealtime() - uiQueuedAt}")
+                            show(fields, decodedIcon, decodedImage, id, start)
+                        }
                     } catch (e: Exception) { Log.e(TAG, "id=$id image processing failed after acceptance", e) }
                     finally { slots.release() }
                 }
                 event(id, "response_ready", start)
-                return reply(Response.Status.OK, "Accepted")
+                return reply(Response.Status.OK, "Accepted").apply {
+                    addHeader("X-TVNotify-Request-ID", id.toString())
+                    addHeader("X-TVNotify-Receiver-Ms", (SystemClock.elapsedRealtime() - start).toString())
+                }
             } catch (e: Exception) {
                 slots.release()
+                event(id, "request_rejected", start)
                 Log.e(TAG, "id=$id request rejected", e)
                 return reply(Response.Status.BAD_REQUEST, "Invalid notification")
             }
