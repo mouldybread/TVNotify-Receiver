@@ -2,6 +2,10 @@
 
 A standalone Android TV / Fire TV notification receiver compatible with Home Assistant’s built-in `nfandroidtv` integration.
 
+I originally used AI to write this as an experiment because I was sure the existing Android app was the cause of my slow notifications. It wasn't. But this version is fully open source and doesnt even have/need a gui, plus it does seem to be about a second faster in my testing. I also fixed the padding around the notification.
+
+I've been running it reliably for several months so I'm opening this repo.
+
 ## Project objective
 
 Build a reliable, responsive, drop-in replacement for the existing Notifications for Android TV / Fire TV receiver.
