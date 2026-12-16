@@ -1,0 +1,319 @@
+name: Build and Release APK
+
+# One release path, ported from mouldybread/DisplayLauncher. A pushed tag vMAJOR.MINOR[.PATCH]
+# builds, verifies and signs the APK, attests its build provenance, then creates a DRAFT release
+# and checks the asset on it. A manual dispatch builds and verifies only. Nothing is published
+# until the draft is reviewed and published from the Releases page.
+# Three jobs, one set of permissions each: build holds the signing secrets and can only read,
+# attest can mint the signing identity and write attestations, publish can write the release.
+# JDK, Gradle setup and Gradle calls match the jobs in pr.yml. See docs/releasing.md.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+*'
+  workflow_dispatch: # build-only unless dispatched on a tag ref
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version-name: ${{ steps.version.outputs.VERSION_NAME }}
+      publish: ${{ steps.version.outputs.PUBLISH }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # needed for git describe, tag listing and ancestry checks
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Resolve version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            if [[ ! "$REF_NAME" =~ ^v([0-9]+)[.]([0-9]+)([.]([0-9]+))?$ ]]; then
+              echo "::error::Tag '$REF_NAME' must look like vMAJOR.MINOR[.PATCH] (no suffixes)"
+              exit 1
+            fi
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[4]:-0}"
+            if (( 10#$MINOR > 99 || 10#$PATCH > 99 )); then
+              echo "::error::minor and patch must be <= 99 (versionCode = major*1000000 + minor*10000 + patch*100 + build)"
+              exit 1
+            fi
+            NAME="${REF_NAME#v}"
+            HIGHEST="$(git tag --list 'v[0-9]*' | sed 's/^v//' | sort -V | tail -1)"
+            TOP="$(printf '%s\n%s\n' "$HIGHEST" "$NAME" | sort -V | tail -1)"
+            if [[ "$TOP" != "$NAME" ]]; then
+              echo "::error::A higher tag ($HIGHEST) already exists; refusing to build $NAME"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tagged commit is not an ancestor of origin/main"
+              exit 1
+            fi
+            echo "VERSION_NAME=$NAME" >> "$GITHUB_OUTPUT"
+            echo "EXPECTED_VERSION_CODE=$(( 10#$MAJOR * 1000000 + 10#$MINOR * 10000 + 10#$PATCH * 100 ))" >> "$GITHUB_OUTPUT"
+            echo "PUBLISH=true" >> "$GITHUB_OUTPUT"
+          else
+            NAME="$(git describe --tags --match 'v[0-9]*' 2>/dev/null || echo 0.0.0-dev)"
+            echo "VERSION_NAME=${NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "EXPECTED_VERSION_CODE=" >> "$GITHUB_OUTPUT"
+            echo "PUBLISH=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # gradlew runs through bash, as in pr.yml.
+      - name: Run unit tests
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
+
+      - name: Check the signing secrets are set
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [[ -n "${KEYSTORE_BASE64:-}" ]] || missing="$missing KEYSTORE_BASE64"
+          [[ -n "${KEYSTORE_PASSWORD:-}" ]] || missing="$missing KEYSTORE_PASSWORD"
+          [[ -n "${KEY_ALIAS:-}" ]] || missing="$missing KEY_ALIAS"
+          [[ -n "${KEY_PASSWORD:-}" ]] || missing="$missing KEY_PASSWORD"
+          if [[ -n "$missing" ]]; then
+            echo "::error::Repository secrets not set:$missing (see docs/releasing.md)"
+            exit 1
+          fi
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+
+      - name: Build release APK
+        env:
+          KEYSTORE_FILE: ../keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: bash ./gradlew --stacktrace :app:assembleRelease -PCI_VERSION_NAME="$VERSION_NAME"
+
+      - name: Verify signature, version and manifest
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.EXPECTED_VERSION_CODE }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }} # lowercase hex, colons tolerated; required
+        run: |
+          set -euo pipefail
+          if [[ -z "${EXPECTED_CERT_SHA256:-}" ]]; then
+            echo "::error::Repository variable EXPECTED_CERT_SHA256 is not set. Set it to the release signing certificate SHA-256 (hex)."
+            exit 1
+          fi
+          EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': \n' | tr 'A-F' 'a-f')"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if (( ${#apks[@]} != 1 )); then
+            echo "::error::Expected exactly one release APK, found ${#apks[@]}"
+            exit 1
+          fi
+          APK="${apks[0]}"
+          FP="$("$BT/apksigner" verify --print-certs "$APK" | awk '/certificate SHA-256 digest/{print $NF; exit}' | tr 'A-F' 'a-f')"
+          echo "Signing certificate SHA-256: $FP"
+          if [[ "$FP" != "$EXPECTED" ]]; then
+            echo "::error::Signing certificate ($FP) does not match EXPECTED_CERT_SHA256"
+            exit 1
+          fi
+          FULL="$("$BT/aapt2" dump badging "$APK")"
+          BADGING="$(printf '%s\n' "$FULL" | grep '^package:')"
+          echo "$BADGING"
+          if [[ "$BADGING" != "package: name='com.tpn.tvnotify' "* ]]; then
+            echo "::error::APK package is not com.tpn.tvnotify"
+            exit 1
+          fi
+          if [[ "$BADGING" != *"versionName='$VERSION_NAME'"* ]]; then
+            echo "::error::APK versionName does not match $VERSION_NAME"
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_VERSION_CODE" && "$BADGING" != *"versionCode='$EXPECTED_VERSION_CODE'"* ]]; then
+            echo "::error::APK versionCode does not match the expected $EXPECTED_VERSION_CODE"
+            exit 1
+          fi
+          if ! printf '%s\n' "$FULL" | grep -q "^sdkVersion:'29'"; then
+            echo "::error::APK minSdk is not 29"
+            exit 1
+          fi
+          if ! printf '%s\n' "$FULL" | grep -q "^targetSdkVersion:'35'"; then
+            echo "::error::APK targetSdk is not 35"
+            exit 1
+          fi
+          if printf '%s\n' "$FULL" | grep -q '^application-debuggable'; then
+            echo "::error::The release APK is debuggable"
+            exit 1
+          fi
+
+      - name: Rename APK file
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          mv "${apks[0]}" "app/build/outputs/apk/release/TVNotify-Receiver-v${VERSION_NAME}.apk"
+
+      - name: Generate SHA-256 checksum
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: |
+          set -euo pipefail
+          cd app/build/outputs/apk/release
+          sha256sum "TVNotify-Receiver-v${VERSION_NAME}.apk" > "TVNotify-Receiver-v${VERSION_NAME}.apk.sha256"
+          cat "TVNotify-Receiver-v${VERSION_NAME}.apk.sha256"
+
+      # The attest and publish jobs download this artifact; the APK and its checksum are its only files.
+      - name: Upload Release APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: TVNotify-Receiver-v${{ steps.version.outputs.VERSION_NAME }}
+          path: app/build/outputs/apk/release/TVNotify-Receiver-v*
+          if-no-files-found: error
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f keystore.jks
+
+  attest:
+    name: Attest build provenance
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that can request the signing identity and write attestations. It has no
+    # secrets and cannot write contents.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the built APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TVNotify-Receiver-v${{ needs.build.outputs.version-name }}
+          path: dist
+
+      - name: Check the downloaded checksum
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version-name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c "TVNotify-Receiver-v${VERSION_NAME}.apk.sha256"
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/TVNotify-Receiver-v${{ needs.build.outputs.version-name }}.apk
+
+  publish:
+    name: Draft release and verify the asset
+    needs: [build, attest]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job that can write the release. It has no secrets and cannot mint the signing identity.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the built APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TVNotify-Receiver-v${{ needs.build.outputs.version-name }}
+          path: dist
+
+      # Draft only: review the notes, then publish from the Releases page and choose
+      # prerelease or latest there.
+      - name: Create draft release and upload assets
+        id: release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          files: dist/TVNotify-Receiver-v*
+          body: |
+            The receiver listens on port 7676 without authentication, because the Home Assistant client sends none. Use it on a trusted network only and do not expose the port to the Internet.
+
+            This release installs as a new app (`com.tpn.tvnotify`). Stop or uninstall any older receiver first, since both use port 7676, and grant the overlay permission again.
+
+            Verify the download with the `.sha256` file and `gh attestation verify`; see docs/releasing.md.
+          generate_release_notes: true
+          draft: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Downloads the APK back from the draft release, so what is checked is the asset a user
+      # would get. A draft is not returned by the release-by-tag endpoint, so it is read by id.
+      # A failure here leaves the draft in place and unpublished; delete it before tagging again.
+      - name: Verify the APK on the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+          VERSION_NAME: ${{ needs.build.outputs.version-name }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK_NAME="TVNotify-Receiver-v${VERSION_NAME}.apk"
+          if [[ -z "${RELEASE_ID:-}" ]]; then
+            echo "::error::The release step did not return a release id"
+            exit 1
+          fi
+          ASSET_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -r --arg n "$APK_NAME" '.assets[] | select(.name == $n) | .id')"
+          if [[ -z "$ASSET_ID" ]]; then
+            echo "::error::$APK_NAME is not an asset of release $RELEASE_ID"
+            exit 1
+          fi
+          mkdir -p release-asset
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" > "release-asset/$APK_NAME"
+
+          if ! cmp "release-asset/$APK_NAME" "dist/$APK_NAME"; then
+            echo "::error::The release asset differs from the APK the build job produced"
+            exit 1
+          fi
+
+          EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': \n' | tr 'A-F' 'a-f')"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          FP="$("$BT/apksigner" verify --print-certs "release-asset/$APK_NAME" | awk '/certificate SHA-256 digest/{print $NF; exit}' | tr 'A-F' 'a-f')"
+          echo "Signing certificate SHA-256 of the release asset: $FP"
+          if [[ -z "$EXPECTED" || "$FP" != "$EXPECTED" ]]; then
+            echo "::error::The release asset is not signed by the certificate in EXPECTED_CERT_SHA256"
+            exit 1
+          fi
+
+          gh attestation verify "release-asset/$APK_NAME" --repo "$GITHUB_REPOSITORY"
