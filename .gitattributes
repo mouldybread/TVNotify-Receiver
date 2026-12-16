@@ -1,0 +1,10 @@
+# Keep LF in the repository and in checkouts so the shell scripts and gradlew run on Linux runners.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+
+*.jar binary
+*.png binary
+*.webp binary
+*.jks binary
+*.keystore binary

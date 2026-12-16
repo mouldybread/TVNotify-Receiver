@@ -1,4 +1,4 @@
-package io.github.mouldybread.tvnotify
+package com.tpn.tvnotify
 
 import java.io.File
 

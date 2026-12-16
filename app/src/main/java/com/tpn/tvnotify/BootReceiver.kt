@@ -1,4 +1,4 @@
-package io.github.mouldybread.tvnotify
+package com.tpn.tvnotify
 
 import android.content.BroadcastReceiver
 import android.content.Context

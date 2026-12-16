@@ -1,0 +1,355 @@
+name: PR checks
+
+# Every check that has to pass before a change is merged. The "PR gate" job at the bottom is the
+# one check to require in the branch ruleset; it fails when a needed job failed, was cancelled or
+# was skipped by accident, so a skipped job can never look like a pass.
+#
+# Two kinds of pull request skip jobs on purpose, decided per job (not per workflow) so the gate
+# still runs:
+#   - Documentation only (root Markdown, docs/, LICENSE): everything but the gate is skipped.
+#   - No app-affecting change: the slow jobs (emulator smoke test, CodeQL) are skipped. They run
+#     when app/, the Gradle files, scripts/ci/, .gitattributes, this workflow or
+#     docs/INITIAL-IMPLEMENTATION.md change. That document states the pinned Home Assistant
+#     client version, which the contract test in the smoke job checks it against.
+# Pushes to main and release-ready always run everything.
+#
+# release-ready is the integration branch of the release-readiness work and goes away after it
+# is merged into main; remove it from the triggers below then.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, release-ready]
+  push:
+    branches: [main, release-ready]
+
+concurrency:
+  group: pr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with homeassistant/components/nfandroidtv/manifest.json in Home Assistant core
+  # and with docs/INITIAL-IMPLEMENTATION.md.
+  NOTIFICATIONS_ANDROID_TV_VERSION: '0.1.5'
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      heavy: ${{ steps.filter.outputs.heavy }}
+    steps:
+      - name: List changed files and decide which jobs run
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Not a pull request: everything runs."
+            { echo "code=true"; echo "heavy=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          printf 'Changed files:\n%s\n' "$files"
+
+          # Paths that can change how the app behaves or how the tests exercise it.
+          heavy_pattern='^(app/|gradle/|scripts/ci/|build[.]gradle[.]kts$|settings[.]gradle[.]kts$|gradle[.]properties$|gradlew$|gradlew[.]bat$|[.]gitattributes$|[.]github/workflows/pr[.]yml$|docs/INITIAL-IMPLEMENTATION[.]md$)'
+          docs_pattern='^(docs/.*|[^/]+[.]md|LICENSE|LICENSE[.]md)$'
+
+          code=false
+          heavy=false
+          if [ -z "$files" ]; then
+            echo "No changed files listed: everything runs."
+            code=true
+            heavy=true
+          elif printf '%s\n' "$files" | grep -Eq "$heavy_pattern"; then
+            echo "App, Gradle, CI test or pinned-client changes: everything runs."
+            code=true
+            heavy=true
+          elif printf '%s\n' "$files" | grep -Evq "$docs_pattern"; then
+            echo "No app-affecting change: the emulator smoke test and CodeQL are skipped."
+            code=true
+          else
+            echo "Only documentation and the license changed."
+          fi
+          { echo "code=$code"; echo "heavy=$heavy"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build, lint and unit tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Check the version rules
+        run: bash scripts/ci/test-version-rules.sh
+
+      - name: Build the debug APK, run lint and the unit tests
+        run: bash ./gradlew --stacktrace :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the lint and test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: build-reports
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  smoke:
+    name: Emulator smoke (API ${{ matrix.api-level }})
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [29, 34]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Build the debug APK
+        run: bash ./gradlew --stacktrace :app:assembleDebug
+
+      - name: Install the pinned Home Assistant client
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/natv-venv"
+          "$RUNNER_TEMP/natv-venv/bin/pip" install --disable-pip-version-check "notifications-android-tv==$NOTIFICATIONS_ANDROID_TV_VERSION"
+          "$RUNNER_TEMP/natv-venv/bin/pip" freeze
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the smoke test on an Android TV emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          NATV_PYTHON: ${{ runner.temp }}/natv-venv/bin/python
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/ci/smoke-test.sh
+
+      - name: Upload the smoke test artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke-artifacts-api${{ matrix.api-level }}
+          path: smoke-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  codeql:
+    name: CodeQL (Kotlin)
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      - name: Build for CodeQL
+        run: bash ./gradlew --stacktrace --no-daemon :app:assembleDebug
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: /language:java-kotlin
+
+  dependency-submission:
+    name: Submit dependencies
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Submit the dependency graph
+        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+  dependency-review:
+    name: Dependency review
+    needs: [changes, dependency-submission]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Review the dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+          retry-on-snapshot-warnings: true
+
+  gate:
+    name: PR gate
+    if: always()
+    needs: [changes, build, smoke, codeql, dependency-submission, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the results of the required jobs
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          CODE: ${{ needs.changes.outputs.code }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          CODEQL: ${{ needs.codeql.result }}
+          SUBMISSION: ${{ needs.dependency-submission.result }}
+          REVIEW: ${{ needs.dependency-review.result }}
+        run: |
+          set -u
+          results="changes=$CHANGES build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION"
+          if [ "$EVENT" = "pull_request" ]; then
+            results="$results dependency-review=$REVIEW"
+          fi
+          echo "$results"
+
+          docs_only=false
+          light_only=false
+          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ "$CHANGES" = "success" ]; then
+            if [ "$CODE" = "false" ]; then
+              docs_only=true
+              echo "Documentation-only change: the code jobs are skipped on purpose."
+            elif [ "$HEAVY" = "false" ]; then
+              light_only=true
+              echo "No app-affecting change: the emulator smoke test and CodeQL are skipped on purpose."
+            fi
+          fi
+
+          failed=""
+          skipped=""
+          for entry in $results; do
+            name=${entry%%=*}
+            result=${entry#*=}
+            case "$result" in
+              success) ;;
+              skipped)
+                if [ "$docs_only" = "true" ] && [ "$name" != "changes" ]; then
+                  echo "ok: $name skipped for a documentation-only change"
+                elif [ "$light_only" = "true" ] && { [ "$name" = "smoke" ] || [ "$name" = "codeql" ]; }; then
+                  echo "ok: $name skipped, no app-affecting change"
+                else
+                  skipped="$skipped $name"
+                fi
+                ;;
+              *) failed="$failed $name($result)" ;;
+            esac
+          done
+
+          if [ -n "$failed" ]; then
+            echo "::error::Failed or cancelled:$failed"
+            exit 1
+          fi
+          if [ -n "$skipped" ]; then
+            if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
+              echo "::error::Draft pull request: the checks are skipped until it is ready for review ($skipped)"
+            else
+              echo "::error::Skipped when they should have run:$skipped"
+            fi
+            exit 1
+          fi
+          echo "All required jobs passed."
