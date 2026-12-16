@@ -85,7 +85,7 @@ class ReceiverService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = horizontal
             setPadding(padding, padding, padding, padding)
-            val base = try { Color.parseColor(fields["bkgcolor"] ?: "#F44336") } catch (_: Exception) { Color.DKGRAY }
+            val base = try { Color.parseColor(fields["bkgcolor"] ?: "#607D8B") } catch (_: Exception) { Color.DKGRAY }
             background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor((base and 0x00ffffff) or (NotificationOptions.alpha(fields["transparency"]) shl 24)) }
         }
         fun picture(bitmap: Bitmap, width: Int, height: Int) = ImageView(this).apply {
