@@ -5,7 +5,9 @@
 # Requests reach the app through `adb forward`, so they arrive from loopback. Statuses and bodies
 # follow docs/INITIAL-IMPLEMENTATION.md: HTTP 200 means the request was accepted for decoding and
 # display, and later failures are only logged. Whether an overlay is attached is therefore checked
-# separately, with dumpsys.
+# separately, with dumpsys, and logged failures are matched by the request id that the receiver
+# returns in X-TVNotify-Request-ID (the log is not cleared between checks, because clearing it
+# did not reliably work on API 29).
 #
 # scripts/ci/ha-contract.py sends with the pinned Home Assistant client (notifications-android-tv).
 #
@@ -59,6 +61,11 @@ check() {
   if "$@"; then pass "$label"; else fail "$label"; fi
 }
 
+# The request id the receiver returned for the last request.
+request_id() {
+  tr -d '\r' < "$OUT/headers.txt" | sed -n 's/^x-tvnotify-request-id: *\([0-9][0-9]*\).*/\1/Ip' | head -n 1
+}
+
 # True when the app has an overlay window attached; waits up to 10 seconds for it.
 overlay_attached() {
   local i
@@ -69,15 +76,23 @@ overlay_attached() {
   return 1
 }
 
-# True when the receiver logged no error since the log was last cleared. The error lines are
-# kept in logged-errors.txt and shown in the results when there are any.
-no_logged_errors() {
+# no_errors_for_request ID: true when the receiver logged no error line for that request. Any
+# lines it did log are kept in logged-errors.txt and shown in the results.
+no_errors_for_request() {
+  [ -n "$1" ] || return 1
   adb logcat -d -s TVNotify:E 2>&1 | tr -d '\r' > "$OUT/logged-errors.txt"
-  if grep -q 'TVNotify' "$OUT/logged-errors.txt"; then
-    head -n 30 "$OUT/logged-errors.txt" | sed 's/^/  logged: /' | tee -a "$OUT/results.log"
+  if grep -q "id=$1 " "$OUT/logged-errors.txt"; then
+    grep -A 6 "id=$1 " "$OUT/logged-errors.txt" | head -n 30 | sed 's/^/  logged: /' | tee -a "$OUT/results.log"
     return 1
   fi
   return 0
+}
+
+# image_failure_logged ID: true when the receiver logged that decoding the images of that request
+# failed after it had accepted the request.
+image_failure_logged() {
+  [ -n "$1" ] || return 1
+  adb logcat -d -s TVNotify:E 2>&1 | tr -d '\r' | grep -q "id=$1 image processing failed after acceptance"
 }
 
 # ---- Setup ----------------------------------------------------------------------------------
@@ -181,14 +196,14 @@ expect "text notification is accepted" 200
 check "response carries a request id" grep -qi '^x-tvnotify-request-id: [0-9]\+' "$OUT/headers.txt"
 check "an overlay window is attached" overlay_attached
 
-# The rejected request above is logged at error level on purpose, so start from a clean log.
-adb logcat -c
 http POST / -F 'msg=With pictures' -F 'duration=30' \
   -F "filename=@$OUT/pixel.png;filename=icon.png" \
   -F "filename2=@$OUT/pixel.png;filename=image.png"
 expect "notification with icon and image is accepted" 200
+PICTURE_ID=$(request_id)
+check "the picture request has an id" test -n "$PICTURE_ID"
 sleep 3
-check "icon and image decode without logged errors" no_logged_errors
+check "icon and image decode without logged errors (request $PICTURE_ID)" no_errors_for_request "$PICTURE_ID"
 
 # ---- Home Assistant client contract (pinned notifications-android-tv) -----------------------
 
@@ -201,11 +216,11 @@ fi
 # ---- Failures after acceptance are logged, not returned -------------------------------------
 
 printf 'not an image' > "$OUT/not-an-image.bin"
-adb logcat -c
 http POST / -F 'msg=Broken image' -F "filename2=@$OUT/not-an-image.bin;filename=image.png"
 expect "a broken image is still accepted (HTTP 200 is not proof of rendering)" 200
+BROKEN_ID=$(request_id)
 sleep 3
-check "the broken image is logged" bash -c "adb logcat -d -s TVNotify | grep -qi 'image'"
+check "the broken image is logged (request $BROKEN_ID)" image_failure_logged "$BROKEN_ID"
 rm -f "$OUT/not-an-image.bin"
 
 # ---- Missing overlay permission (last: it changes the app's permission) ---------------------
