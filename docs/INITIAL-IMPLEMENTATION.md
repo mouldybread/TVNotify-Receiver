@@ -10,15 +10,17 @@ The application ID is `com.tpn.tvnotify`. Before release-ready it was `io.github
 
 Home Assistant 2026.11's pinned notifications-android-tv 0.1.5 client. Source inspected at tag 0.1.5: https://github.com/engrbm87/notifications_android_tv/blob/0.1.5/notifications_android_tv/notifications.py
 
+The CI smoke test installs exactly this version and sends with it (`scripts/ci/ha-contract.py`). The version is set in `.github/workflows/pr.yml` and has to match this paragraph; the test fails if it does not. A pull request that changes this file always runs the full checks.
+
 GET / on TCP 7676 answers 200. POST / accepts multipart parts. Python requests sends scalar values as file parts too; the receiver reads their temporary files, not the uploaded filename. filename is the icon and filename2 is the image. msg, title, duration, fontsize, position, bkgcolor, transparency, interrupt follow the pinned client mappings.
 
 HTTP 200 means accepted for asynchronous decoding/display, NOT proof of rendering. Later failures are logged. Maximum request body: 8 MiB; maximum pending decode jobs: four. Local-network HTTP has no authentication because the existing client supplies none. Use trusted-network firewall rules. Do not expose port 7676 to the Internet.
 
 ## Build
 
-Actions > Build test APK > Run workflow. No automatic builds or releases. Gradle 8.9 is provisioned by CI; a binary Gradle wrapper is not committed yet (it is added by hand in the CP1 pull request). Local builds need Gradle 8.9 and JDK 17.
+Local builds need JDK 17 and use the committed Gradle 8.9 wrapper: `bash ./gradlew :app:assembleDebug`. On Windows, `gradlew.bat` works the same way.
 
-Debug key is cached between runs, but GitHub caches can expire or be evicted. If that happens the signing key changes and an installed APK cannot be updated without uninstalling. This cache is a temporary convenience, not durable signing-key storage. A repository-secret-backed signing key is needed before relying on in-place upgrades long term.
+Every pull request and every push to `main` builds a debug APK in CI and uploads it as the `debug-apk` artifact (kept for 14 days). Each CI run signs with its own newly generated debug key, so a CI APK cannot be installed over a CI APK from another run, or over a local debug build: uninstall first. Release builds are signed with a release key by the release workflow, which is added in a later change.
 
 ## Setup
 
@@ -42,4 +44,4 @@ Boot/update restart is implemented, but vendor process management, standby, Andr
 
 ## Validation required
 
-Compile with the manual workflow, install on one TCL, verify connection, text, uploaded JPEG/icon, all mapped positions/sizes/colours/transparencies, duration, interactive remote handling, replacing overlays, reboot, update, standby, missing permissions and port conflicts. Compare display latency against the old receiver on the same TV and same image. Add automated protocol and lifecycle tests before claiming full compatibility.
+CI covers the build, lint, unit tests, and an emulator smoke test (API 29 and 34) with the pinned Home Assistant client. It does not cover real TV hardware. Install on one TCL, verify connection, text, uploaded JPEG/icon, all mapped positions/sizes/colours/transparencies, duration, interactive remote handling, replacing overlays, reboot, update, standby, missing permissions and port conflicts. Compare display latency against the old receiver on the same TV and same image. Add automated lifecycle tests before claiming full compatibility.

@@ -1,0 +1,49 @@
+# Weekly version updates. Nothing is merged automatically: every update is a pull request that
+# has to pass the PR gate.
+#
+# The CI workflow installs the Home Assistant client (notifications-android-tv) with a pinned
+# version straight from pr.yml, so Dependabot cannot see it. That pin follows Home Assistant
+# core's nfandroidtv manifest by hand.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+      android-gradle-plugin:
+        patterns:
+          - "com.android.*"
+      other:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "org.jetbrains.kotlin*"
+          - "com.android.*"
+    ignore:
+      # Kotlin and the Android Gradle Plugin move together with Gradle and the CodeQL Kotlin
+      # extractor, so major versions are done by hand.
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "com.android.*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
