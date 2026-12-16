@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder TV banner (320x180 dp): a monitor with a bell. The logo and banner checkpoint replaces it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#111A24"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:pathData="M114,44 h92 a4,4 0 0 1 4,4 v52 a4,4 0 0 1 -4,4 h-92 a4,4 0 0 1 -4,-4 v-52 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M148,114 h24 l5,14 h-34 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M160,56 c-9,0 -16,7 -16,16 v8 l-5,8 h42 l-5,-8 v-8 c0,-9 -7,-16 -16,-16 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M154,92 a6,4 0 0 0 12,0 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M157,53 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 z" />
+</vector>

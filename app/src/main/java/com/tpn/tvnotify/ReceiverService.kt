@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.provider.Settings
@@ -119,7 +120,7 @@ class ReceiverService : Service() {
             text = value
             textSize = font
             setTextColor(Color.WHITE)
-            if (bold) setTypeface(null, 1)
+            if (bold) setTypeface(null, Typeface.BOLD)
             maxWidth = textWidth
             setPadding(0, 0, 0, 0)
             gravity = horizontal
