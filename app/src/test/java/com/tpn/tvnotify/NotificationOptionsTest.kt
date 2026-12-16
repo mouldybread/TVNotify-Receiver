@@ -58,4 +58,18 @@ class NotificationOptionsTest {
         assertEquals(1L, NotificationOptions.durationSeconds("0"))
         assertEquals(86400L, NotificationOptions.durationSeconds("999999"))
     }
+
+    @Test
+    fun lineBreakTagsBecomeNewlines() {
+        assertEquals("one\ntwo", NotificationOptions.lineBreaks("one<br>two"))
+        assertEquals("one\ntwo", NotificationOptions.lineBreaks("one<BR/>two"))
+        assertEquals("a\n\nb", NotificationOptions.lineBreaks("a<br /><br>b"))
+    }
+
+    @Test
+    fun textWithoutLineBreakTagsIsUnchanged() {
+        assertEquals("a < b > c", NotificationOptions.lineBreaks("a < b > c"))
+        assertEquals("<b>bold</b>", NotificationOptions.lineBreaks("<b>bold</b>"))
+        assertEquals("", NotificationOptions.lineBreaks(""))
+    }
 }
