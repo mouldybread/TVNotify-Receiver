@@ -69,9 +69,15 @@ overlay_attached() {
   return 1
 }
 
-# True when the receiver logged no error since the log was last cleared.
+# True when the receiver logged no error since the log was last cleared. The error lines are
+# kept in logged-errors.txt and shown in the results when there are any.
 no_logged_errors() {
-  ! adb logcat -d -s TVNotify:E | grep -q 'TVNotify'
+  adb logcat -d -s TVNotify:E 2>&1 | tr -d '\r' > "$OUT/logged-errors.txt"
+  if grep -q 'TVNotify' "$OUT/logged-errors.txt"; then
+    head -n 30 "$OUT/logged-errors.txt" | sed 's/^/  logged: /' | tee -a "$OUT/results.log"
+    return 1
+  fi
+  return 0
 }
 
 # ---- Setup ----------------------------------------------------------------------------------
