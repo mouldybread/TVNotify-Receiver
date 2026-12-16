@@ -81,6 +81,7 @@ expect_code 0.1.0-5-gabc1234 10005
 expect_code 0.1.0-99-gabc1234 10099
 expect_code 0.1.0-150-gabc1234 10099
 expect_code 0.1.0-ci-abc1234 10000
+expect_code 0.1.1-5-gabc1234 10105
 
 # Refused versions
 expect_error 0.100.0 'must be <= 99'
