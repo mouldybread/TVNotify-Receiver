@@ -17,7 +17,7 @@ The receiver implements the wire protocol of the `notifications-android-tv` Pyth
 | `duration` | Seconds on screen | Whole number, kept within 1 to 86400 | 5 |
 | `fontsize` | Text size | 0 = 20, 1 = 16, 2 = 24, 3 = 30 (sp) | 20 |
 | `position` | Screen corner | 0 bottom-right, 1 bottom-left, 2 top-right, 3 top-left, 4 centre | 0 |
-| `bkgcolor` | Background colour | Hex such as `#F44336` | `#F44336` |
+| `bkgcolor` | Background colour | Hex such as `#F44336` | `#607D8B` (grey) |
 | `transparency` | Background see-through level | 1 to 5, kept within that range | 1 (opaque) |
 | `interrupt` | Interactive notification | `1` | Not interactive |
 | `filename` | Icon | Image bytes | No icon |
@@ -75,5 +75,5 @@ Home Assistant converts line breaks in the message to `<br>` before sending, and
 
 ## Open points
 
-- The client's own documentation says that a missing background colour is grey, while the receiver draws `#F44336` (red) when none is sent. The defaults for omitted options have not been compared with the original app on a TV yet.
+- The background colour default is grey, as the client's own documentation says. The other defaults for omitted options (position, text size, transparency, duration) match that documentation but have not been compared with the original app on a TV yet.
 - Duration, position and the other numeric options are checked against the 0.1.5 client only. A later client version may change them; the contract test in CI uses the pinned version on purpose.
