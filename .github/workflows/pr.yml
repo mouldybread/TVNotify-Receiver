@@ -280,6 +280,11 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
           retry-on-snapshot-warnings: true
+          # bcprov-jdk18on 1.80.2 comes from the Android Gradle Plugin's own classpath (reported under
+          # settings.gradle.kts), not from the app: it never ships in the APK. The root build.gradle.kts
+          # pins the Bouncy Castle jars to 1.85 for the build itself, but the dependency snapshot still
+          # records the unconstrained version. Remove these entries when AGP ships Bouncy Castle 1.85.
+          allow-ghsas: GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26
 
   gate:
     name: PR gate
