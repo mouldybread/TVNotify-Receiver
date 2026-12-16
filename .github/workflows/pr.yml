@@ -4,10 +4,14 @@ name: PR checks
 # one check to require in the branch ruleset; it fails when a needed job failed, was cancelled or
 # was skipped by accident, so a skipped job can never look like a pass.
 #
-# A pull request that only changes documentation skips the heavy jobs. The skip is decided per
-# job (not per workflow) so the gate still runs. docs/INITIAL-IMPLEMENTATION.md is excluded from
-# that skip because it states the pinned Home Assistant client version, which the contract test
-# in the smoke job checks it against.
+# Two kinds of pull request skip jobs on purpose, decided per job (not per workflow) so the gate
+# still runs:
+#   - Documentation only (root Markdown, docs/, LICENSE): everything but the gate is skipped.
+#   - No app-affecting change: the slow jobs (emulator smoke test, CodeQL) are skipped. They run
+#     when app/, the Gradle files, scripts/ci/, .gitattributes, this workflow or
+#     docs/INITIAL-IMPLEMENTATION.md change. That document states the pinned Home Assistant
+#     client version, which the contract test in the smoke job checks it against.
+# Pushes to main and release-ready always run everything.
 #
 # release-ready is the integration branch of the release-readiness work and goes away after it
 # is merged into main; remove it from the triggers below then.
@@ -38,8 +42,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      heavy: ${{ steps.filter.outputs.heavy }}
     steps:
-      - name: List changed files and decide whether code changed
+      - name: List changed files and decide which jobs run
         id: filter
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,23 +55,33 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             echo "Not a pull request: everything runs."
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            { echo "code=true"; echo "heavy=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
           printf 'Changed files:\n%s\n' "$files"
+
+          # Paths that can change how the app behaves or how the tests exercise it.
+          heavy_pattern='^(app/|gradle/|scripts/ci/|build[.]gradle[.]kts$|settings[.]gradle[.]kts$|gradle[.]properties$|gradlew$|gradlew[.]bat$|[.]gitattributes$|[.]github/workflows/pr[.]yml$|docs/INITIAL-IMPLEMENTATION[.]md$)'
+          docs_pattern='^(docs/.*|[^/]+[.]md|LICENSE|LICENSE[.]md)$'
+
+          code=false
+          heavy=false
           if [ -z "$files" ]; then
             echo "No changed files listed: everything runs."
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s\n' "$files" | grep -Fxq 'docs/INITIAL-IMPLEMENTATION.md'; then
-            echo "docs/INITIAL-IMPLEMENTATION.md states the pinned client version: everything runs."
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s\n' "$files" | grep -Evq '^(docs/.*|[^/]+[.]md|LICENSE|LICENSE[.]md)$'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            code=true
+            heavy=true
+          elif printf '%s\n' "$files" | grep -Eq "$heavy_pattern"; then
+            echo "App, Gradle, CI test or pinned-client changes: everything runs."
+            code=true
+            heavy=true
+          elif printf '%s\n' "$files" | grep -Evq "$docs_pattern"; then
+            echo "No app-affecting change: the emulator smoke test and CodeQL are skipped."
+            code=true
           else
             echo "Only documentation and the license changed."
-            echo "code=false" >> "$GITHUB_OUTPUT"
           fi
+          { echo "code=$code"; echo "heavy=$heavy"; } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build, lint and unit tests
@@ -122,7 +137,7 @@ jobs:
   smoke:
     name: Emulator smoke (API ${{ matrix.api-level }})
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -187,7 +202,7 @@ jobs:
   codeql:
     name: CodeQL (Kotlin)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.changes.outputs.heavy == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -278,6 +293,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           DRAFT: ${{ github.event.pull_request.draft }}
           CODE: ${{ needs.changes.outputs.code }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
           CHANGES: ${{ needs.changes.result }}
           BUILD: ${{ needs.build.result }}
           SMOKE: ${{ needs.smoke.result }}
@@ -293,9 +309,15 @@ jobs:
           echo "$results"
 
           docs_only=false
-          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ "$CHANGES" = "success" ] && [ "$CODE" = "false" ]; then
-            docs_only=true
-            echo "Documentation-only change: the code jobs are skipped on purpose."
+          light_only=false
+          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ "$CHANGES" = "success" ]; then
+            if [ "$CODE" = "false" ]; then
+              docs_only=true
+              echo "Documentation-only change: the code jobs are skipped on purpose."
+            elif [ "$HEAVY" = "false" ]; then
+              light_only=true
+              echo "No app-affecting change: the emulator smoke test and CodeQL are skipped on purpose."
+            fi
           fi
 
           failed=""
@@ -308,6 +330,8 @@ jobs:
               skipped)
                 if [ "$docs_only" = "true" ] && [ "$name" != "changes" ]; then
                   echo "ok: $name skipped for a documentation-only change"
+                elif [ "$light_only" = "true" ] && { [ "$name" = "smoke" ] || [ "$name" = "codeql" ]; }; then
+                  echo "ok: $name skipped, no app-affecting change"
                 else
                   skipped="$skipped $name"
                 fi

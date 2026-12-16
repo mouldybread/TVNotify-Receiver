@@ -53,7 +53,9 @@ notes = (ROOT / "docs" / "INITIAL-IMPLEMENTATION.md").read_text(encoding="utf-8"
 check(f"docs/INITIAL-IMPLEMENTATION.md names notifications-android-tv {VERSION}",
       f"notifications-android-tv {VERSION}" in notes)
 
-from notifications_android_tv import ConnectError, Notifications  # noqa: E402
+# 0.1.5 exports only Notifications from the package; ConnectError lives in the submodule.
+from notifications_android_tv import Notifications  # noqa: E402
+from notifications_android_tv.notifications import ConnectError  # noqa: E402
 
 try:
     notifier = Notifications(HOST)
@@ -67,7 +69,7 @@ def send(label, *args, **kwargs):
     detail = ""
     try:
         result = notifier.send(*args, **kwargs)
-    except Exception as error:  # the library raises for connection problems
+    except Exception as error:  # the library raises ConnectError for connection problems
         result = False
         detail = f"({error!r})"
     check(label, result is True, detail)
@@ -83,7 +85,7 @@ for name in Notifications.FONTSIZES:
     send(f"font size {name}", f"Contract: font size {name}", fontsize=name)
 for name in Notifications.POSITIONS:
     send(f"position {name}", f"Contract: position {name}", position=name)
-for name in Notifications.BKGCOLORS:
+for name in Notifications.BKG_COLORS:
     send(f"background colour {name}", f"Contract: colour {name}", bkgcolor=name)
 for name in Notifications.TRANSPARENCIES:
     send(f"transparency {name}", f"Contract: transparency {name}", transparency=name)

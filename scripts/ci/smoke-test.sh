@@ -103,8 +103,6 @@ if [ "$up" -ne 1 ]; then
   exit 1
 fi
 
-adb logcat -c
-
 python3 - "$OUT/pixel.png" <<'PY'
 import struct
 import sys
@@ -177,6 +175,8 @@ expect "text notification is accepted" 200
 check "response carries a request id" grep -qi '^x-tvnotify-request-id: [0-9]\+' "$OUT/headers.txt"
 check "an overlay window is attached" overlay_attached
 
+# The rejected request above is logged at error level on purpose, so start from a clean log.
+adb logcat -c
 http POST / -F 'msg=With pictures' -F 'duration=30' \
   -F "filename=@$OUT/pixel.png;filename=icon.png" \
   -F "filename2=@$OUT/pixel.png;filename=image.png"
