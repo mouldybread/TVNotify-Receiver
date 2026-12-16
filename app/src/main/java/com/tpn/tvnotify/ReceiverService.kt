@@ -117,7 +117,7 @@ class ReceiverService : Service() {
             setPadding(0, 0, 0, 0)
         }
         fun label(value: String, bold: Boolean = false) = TextView(this).apply {
-            text = value
+            text = NotificationOptions.lineBreaks(value)
             textSize = font
             setTextColor(Color.WHITE)
             if (bold) setTypeface(null, Typeface.BOLD)

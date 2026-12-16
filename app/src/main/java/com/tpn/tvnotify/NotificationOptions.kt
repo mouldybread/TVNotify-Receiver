@@ -8,6 +8,8 @@ import android.view.Gravity
  * ReceiverService without changing any value, so it can be unit tested.
  */
 internal object NotificationOptions {
+    private val lineBreakTag = Regex("<br */?>", RegexOption.IGNORE_CASE)
+
     fun fontSize(raw: String?): Float = when (raw?.toIntOrNull()) {
         1 -> 16f
         2 -> 24f
@@ -30,4 +32,7 @@ internal object NotificationOptions {
     }
 
     fun durationSeconds(raw: String?): Long = (raw?.toLongOrNull() ?: 5L).coerceIn(1L, 86400L)
+
+    /** Home Assistant replaces newlines in the message with a br tag before it sends them. */
+    fun lineBreaks(raw: String): String = lineBreakTag.replace(raw, "\n")
 }
