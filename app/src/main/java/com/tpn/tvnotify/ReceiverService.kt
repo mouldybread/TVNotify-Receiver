@@ -37,7 +37,7 @@ class ReceiverService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("receiver", "Receiver service", NotificationManager.IMPORTANCE_MIN))
         startForeground(1, Notification.Builder(this, "receiver")
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("TVNotify Receiver")
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle("TVNotify Receiver")
             .setContentText("Listening for local notifications on port 7676").setOngoing(true).build())
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
         if (server == null) {
