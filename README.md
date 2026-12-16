@@ -1,6 +1,15 @@
-# TVNotify Receiver
+<div align="center">
 
-<p align="center"><img src="docs/images/logo.svg" width="128" alt="TVNotify Receiver logo"></p>
+[![GitHub stars](https://img.shields.io/github/stars/mouldybread/TVNotify-Receiver?style=for-the-badge)](https://github.com/mouldybread/TVNotify-Receiver)
+[![GitHub release](https://img.shields.io/github/v/release/mouldybread/TVNotify-Receiver?style=for-the-badge)](https://github.com/mouldybread/TVNotify-Receiver/releases)
+[![GitHub All Releases](https://img.shields.io/github/downloads/mouldybread/TVNotify-Receiver/total?style=for-the-badge)](https://github.com/mouldybread/TVNotify-Receiver/releases)
+[![GitHub license](https://img.shields.io/github/license/mouldybread/TVNotify-Receiver?style=for-the-badge)](https://github.com/mouldybread/TVNotify-Receiver/blob/main/LICENSE)
+[![GitHub issues](https://img.shields.io/github/issues/mouldybread/TVNotify-Receiver?style=for-the-badge)](https://github.com/mouldybread/TVNotify-Receiver/issues)
+
+<img src="docs/images/logo.svg" alt="TVNotify Receiver logo" height="200">
+
+# TVNotify Receiver
+</div>
 
 A standalone Android TV notification receiver that works with Home Assistant's built-in Notifications for Android TV / Fire TV (`nfandroidtv`) integration. Nothing changes on the Home Assistant side.
 
