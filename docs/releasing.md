@@ -26,10 +26,10 @@ keytool -genkeypair -v -keystore keystore.jks -alias tvnotify -keyalg RSA -keysi
 keytool -list -v -keystore keystore.jks -alias tvnotify | Select-String 'SHA256'
 ```
 
-Encode the keystore for the `KEYSTORE_BASE64` secret (this copies it to the clipboard):
+Encode the keystore for the `KEYSTORE_BASE64` secret (this copies it to the clipboard). Run it in the folder that holds `keystore.jks`; `Resolve-Path` is needed because .NET resolves a relative path against the process's working directory, which is not always PowerShell's current folder:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes('keystore.jks')) | Set-Clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'keystore.jks'))) | Set-Clipboard
 ```
 
 ## Version rules
