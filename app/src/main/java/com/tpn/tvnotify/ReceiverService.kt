@@ -1,4 +1,4 @@
-package io.github.mouldybread.tvnotify
+package com.tpn.tvnotify
 
 import android.app.*
 import android.content.Intent
@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.provider.Settings
@@ -73,15 +74,9 @@ class ReceiverService : Service() {
         if (!Settings.canDrawOverlays(this)) { Log.e(TAG, "id=$id permission revoked"); return }
         removeOverlay()
         currentId = id
-        val font = when(fields["fontsize"]?.toIntOrNull()) { 1 -> 16f; 2 -> 24f; 3 -> 30f; else -> 20f }
+        val font = NotificationOptions.fontSize(fields["fontsize"])
         val interactive = fields["interrupt"] == "1"
-        val position = when(fields["position"]?.toIntOrNull() ?: 0) {
-            1 -> Gravity.BOTTOM or Gravity.LEFT
-            2 -> Gravity.TOP or Gravity.RIGHT
-            3 -> Gravity.TOP or Gravity.LEFT
-            4 -> Gravity.CENTER
-            else -> Gravity.BOTTOM or Gravity.RIGHT
-        }
+        val position = NotificationOptions.position(fields["position"])
         val horizontal = position and Gravity.HORIZONTAL_GRAVITY_MASK
         val padding = 10 // Physical pixels, equal on all four edges.
         val screen = resources.displayMetrics.widthPixels
@@ -91,8 +86,7 @@ class ReceiverService : Service() {
             gravity = horizontal
             setPadding(padding, padding, padding, padding)
             val base = try { Color.parseColor(fields["bkgcolor"] ?: "#F44336") } catch (_: Exception) { Color.DKGRAY }
-            val transparency = (fields["transparency"]?.toIntOrNull() ?: 1).coerceIn(1, 5)
-            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor((base and 0x00ffffff) or (((255 * (5 - transparency) / 4)) shl 24)) }
+            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor((base and 0x00ffffff) or (NotificationOptions.alpha(fields["transparency"]) shl 24)) }
         }
         fun picture(bitmap: Bitmap, width: Int, height: Int) = ImageView(this).apply {
             setImageBitmap(bitmap)
@@ -126,7 +120,7 @@ class ReceiverService : Service() {
             text = value
             textSize = font
             setTextColor(Color.WHITE)
-            if (bold) setTypeface(null, 1)
+            if (bold) setTypeface(null, Typeface.BOLD)
             maxWidth = textWidth
             setPadding(0, 0, 0, 0)
             gravity = horizontal
@@ -167,7 +161,7 @@ class ReceiverService : Service() {
         try {
             windows.addView(root, params); overlay = root
             if (interactive) root.requestFocus()
-            val duration = (fields["duration"]?.toLongOrNull() ?: 5L).coerceIn(1L, 86400L)
+            val duration = NotificationOptions.durationSeconds(fields["duration"])
             dismiss = Runnable { if (currentId == id) removeOverlay() }
             main.postDelayed(dismiss!!, duration * 1000)
         } catch (e: Exception) { Log.e(TAG, "id=$id overlay failed after request acceptance", e); removeOverlay() }

@@ -2,6 +2,10 @@
 
 This is an unverified development implementation, not a claim of full compatibility.
 
+## Application ID
+
+The application ID is `com.tpn.tvnotify`. Before release-ready it was `io.github.mouldybread.tvnotify`. Android treats a new ID as a different app, so an old install does not update: nothing migrates, the overlay permission has to be granted again, and the old app must be stopped or uninstalled first because both bind port 7676. Debug builds are `com.tpn.tvnotify.debug` with the label "TVNotify Receiver (debug)". They install next to a release build, but only one of the two can run at a time, since both listen on port 7676.
+
 ## Protocol target
 
 Home Assistant 2026.11's pinned notifications-android-tv 0.1.5 client. Source inspected at tag 0.1.5: https://github.com/engrbm87/notifications_android_tv/blob/0.1.5/notifications_android_tv/notifications.py
@@ -12,7 +16,7 @@ HTTP 200 means accepted for asynchronous decoding/display, NOT proof of renderin
 
 ## Build
 
-Actions > Build test APK > Run workflow. No automatic builds or releases. Gradle 8.9 is provisioned by CI; a binary Gradle wrapper is not committed. Local builds need Gradle 8.9 and JDK 17.
+Actions > Build test APK > Run workflow. No automatic builds or releases. Gradle 8.9 is provisioned by CI; a binary Gradle wrapper is not committed yet (it is added by hand in the CP1 pull request). Local builds need Gradle 8.9 and JDK 17.
 
 Debug key is cached between runs, but GitHub caches can expire or be evicted. If that happens the signing key changes and an installed APK cannot be updated without uninstalling. This cache is a temporary convenience, not durable signing-key storage. A repository-secret-backed signing key is needed before relying on in-place upgrades long term.
 
@@ -20,7 +24,9 @@ Debug key is cached between runs, but GitHub caches can expire or be evicted. If
 
 Install APK and launch TVNotify Receiver. It opens Android's overlay-permission settings if needed; after returning with permission granted, it starts the receiver and closes its activity. It has no custom settings UI. If firmware has no overlay settings, grant via adb:
 
-    adb shell appops set io.github.mouldybread.tvnotify SYSTEM_ALERT_WINDOW allow
+    adb shell appops set com.tpn.tvnotify SYSTEM_ALERT_WINDOW allow
+
+For a debug build use `com.tpn.tvnotify.debug` instead.
 
 Launch the app again after granting. The foreground-service system notification remains. No pairing or receiver configuration.
 
