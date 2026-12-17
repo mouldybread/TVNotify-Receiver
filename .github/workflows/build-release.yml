@@ -167,15 +167,17 @@ jobs:
             echo "::error::APK versionCode does not match the expected $EXPECTED_VERSION_CODE"
             exit 1
           fi
-          if ! printf '%s\n' "$FULL" | grep -q "^sdkVersion:'29'"; then
+          # aapt2 prints the minimum SDK as minSdkVersion. The here-strings avoid a pipe, which
+          # can fail under pipefail when grep -q exits on the first match.
+          if ! grep -q "^minSdkVersion:'29'" <<< "$FULL"; then
             echo "::error::APK minSdk is not 29"
             exit 1
           fi
-          if ! printf '%s\n' "$FULL" | grep -q "^targetSdkVersion:'35'"; then
+          if ! grep -q "^targetSdkVersion:'35'" <<< "$FULL"; then
             echo "::error::APK targetSdk is not 35"
             exit 1
           fi
-          if printf '%s\n' "$FULL" | grep -q '^application-debuggable'; then
+          if grep -q '^application-debuggable' <<< "$FULL"; then
             echo "::error::The release APK is debuggable"
             exit 1
           fi
