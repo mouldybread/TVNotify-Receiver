@@ -1,4 +1,6 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins { id("com.android.application") }
 
 // Versioning: versionName is the single source of truth and versionCode is derived from it
 // as major*1000000 + minor*10000 + patch*100 + build (minor and patch must be <= 99).
@@ -110,8 +112,9 @@ android {
     }
 
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
 }
+
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")

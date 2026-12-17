@@ -280,6 +280,15 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
           retry-on-snapshot-warnings: true
+          # These advisories are all in the Android Gradle Plugin's own classpath (reported under
+          # settings.gradle.kts), not in the app: none of it ships in the APK.
+          #   GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26: bcprov-jdk18on 1.80.2. The root build.gradle.kts
+          #     pins the Bouncy Castle jars to 1.85 for the build itself, but the dependency snapshot
+          #     still records the unconstrained version.
+          #   GHSA-xxph-c9ww-hj94: guava 33.4.0-jre, a deserialization issue; the build does not
+          #     deserialize untrusted data.
+          # Remove these entries when a newer AGP ships fixed versions.
+          allow-ghsas: GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26, GHSA-xxph-c9ww-hj94
 
   gate:
     name: PR gate
