@@ -11,9 +11,7 @@
 # TVNotify Receiver
 </div>
 
-A standalone Android TV notification receiver that works with Home Assistant's built-in Notifications for Android TV / Fire TV (`nfandroidtv`) integration. Nothing changes on the Home Assistant side.
-
-I originally used AI to write this as an experiment, because I was sure the existing Android app was the cause of my slow notifications. It wasn't. But this version is fully open source, doesn't need a GUI, and in my testing it's about a second faster. I also fixed the padding around the notification. I've been running it reliably for several months on TCL TVs.
+A truly open source light weight Android TV notification receiver that works with Home Assistant's built-in Notifications for Android TV / Fire TV (`nfandroidtv`) integration. Nothing changes on the Home Assistant side. This app has no GUI. 
 
 ## Install
 
