@@ -169,8 +169,8 @@ jobs:
           fi
           # aapt2 prints the minimum SDK as minSdkVersion. The here-strings avoid a pipe, which
           # can fail under pipefail when grep -q exits on the first match.
-          if ! grep -q "^minSdkVersion:'29'" <<< "$FULL"; then
-            echo "::error::APK minSdk is not 29"
+          if ! grep -q "^minSdkVersion:'26'" <<< "$FULL"; then
+            echo "::error::APK minSdk is not 26"
             exit 1
           fi
           if ! grep -q "^targetSdkVersion:'35'" <<< "$FULL"; then
