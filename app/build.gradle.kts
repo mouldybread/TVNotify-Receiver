@@ -69,8 +69,8 @@ android {
 
     defaultConfig {
         applicationId = "com.tpn.tvnotify"
-        // 29 is Android 10.
-        minSdk = 29
+        // 26 is Android 8.0.
+        minSdk = 26
         targetSdk = 35
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
